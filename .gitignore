@@ -1,0 +1,9 @@
+node_modules/
+session/
+jadibot-sessions/
+database/*.json
+temp/
+config.js
+.env
+*.log
+.DS_Store
