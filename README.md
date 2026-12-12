@@ -6,10 +6,17 @@ Brand: **Vorie** — bahasa Indonesia santai.
 ## Instalasi cepat
 
 ```bash
-npm install
+npm install        # .npmrc sudah mengatur legacy-peer-deps (konflik jimp)
 # edit config.js → owner, ai.token, supabase.url + anonKey
-npm start
+npm start          # pertama kali: masukkan nomor bot → muncul PAIRING CODE
 ```
+
+Koneksi memakai **pairing code** (bukan QR). Isi `pairingNumber` di config.js
+supaya tidak ditanya tiap kali. Kalau sebelumnya sudah login via QR, session lama
+tetap jalan; untuk pindah ke pairing code hapus folder `session/`.
+
+Owner tidak terbaca? Ketik `.cekid` di chat — kalau muncul ID `@lid`, salin
+angkanya ke `ownerLid` di config.js.
 
 Node.js **≥ 20**. Opsional di server: `ffmpeg`, `yt-dlp`.
 
@@ -17,7 +24,9 @@ Node.js **≥ 20**. Opsional di server: `ffmpeg`, `yt-dlp`.
 
 | Field | Keterangan |
 |-------|------------|
-| `owner` | Nomor owner tanpa + |
+| `owner` | Nomor owner tanpa + (08xx otomatis jadi 628xx) |
+| `ownerLid` | Opsional, ID `@lid` owner (lihat `.cekid`) |
+| `pairingNumber` | Nomor WA yang dipakai sebagai bot (untuk pairing code) |
 | `ai.token` | Token VorAI |
 | `supabase.url` | Project URL dari Supabase → Settings → API |
 | `supabase.anonKey` / `serviceKey` | API key (service_role lebih aman di server) |

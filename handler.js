@@ -1,46 +1,97 @@
 /**
  * Handler utama: parse prefix, cek owner/premium/limit/ban/cooldown, jalankan plugin.
  */
+import {
+  normalizeMessageContent,
+  getContentType,
+  isLidUser,
+} from '@whiskeysockets/baileys';
+import chalk from 'chalk';
 import config from './config.js';
 import { plugins, pluginList } from './lib/loader.js';
 import { getUser, saveUser, checkCooldown, setCooldown } from './lib/database.js';
 import { ensureLimit, useLimit, isPremium } from './lib/limit.js';
 import { isBanned, banLeft } from './lib/ban.js';
-import { isOwner, cleanJid } from './lib/util.js';
-import chalk from 'chalk';
+import { isOwner, cleanJid, resolveJid, isSentByBot } from './lib/util.js';
+import { logMessage } from './lib/logger.js';
+
+// tipe pesan "sistem" yang tidak perlu diproses / dilog
+const IGNORE_TYPES = new Set([
+  'protocolMessage',
+  'senderKeyDistributionMessage',
+  'reactionMessage',
+  'pollUpdateMessage',
+  'messageContextInfo',
+  'encReactionMessage',
+]);
 
 export async function handler(sock, m) {
   try {
-    if (!m || !m.message || m.key.fromMe) return;
+    if (!m?.message) return;
 
-    let text =
-      m.message.conversation ||
-      m.message.extendedTextMessage?.text ||
-      m.message.imageMessage?.caption ||
-      m.message.videoMessage?.caption ||
-      m.message.documentMessage?.caption ||
-      '';
+    const fromMe = !!m.key.fromMe;
+    // abaikan pesan yang dikirim bot sendiri (anti-loop)
+    if (fromMe && (sock.isJadibot || isSentByBot(m.key.id))) return;
 
-    if (!text) return;
+    // buka pembungkus (ephemeral / viewOnce / documentWithCaption, dll)
+    const content = normalizeMessageContent(m.message) || {};
+    const msgType = getContentType(content) || 'unknown';
+    if (IGNORE_TYPES.has(msgType)) return;
 
     const jid = m.key.remoteJid;
-    const sender = m.key.participant || m.key.remoteJid;
+    if (!jid || jid === 'status@broadcast' || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return;
+
     const isGroup = jid.endsWith('@g.us');
-    const pushName = m.pushName || 'User';
 
+    // ---- siapa pengirimnya? (PN ←→ LID di Baileys v7) ----
+    const rawSender = fromMe ? sock.user?.id : isGroup ? m.key.participant : jid;
+    const altSender = fromMe ? null : isGroup ? m.key.participantAlt : m.key.remoteJidAlt;
+    const sender = await resolveJid(sock, rawSender, altSender);
+    const owner = fromMe || isOwner(sender, [rawSender, altSender]);
+    const pushName = (fromMe ? sock.user?.name || config.ownerName : m.pushName) || 'User';
+
+    // ---- shim m.quoted (dipakai parseTarget, dll) ----
+    const ctxInfo = content[msgType]?.contextInfo;
+    if (ctxInfo?.quotedMessage) {
+      m.quoted = {
+        id: ctxInfo.stanzaId,
+        sender: await resolveJid(sock, ctxInfo.participant || (isGroup ? undefined : jid)),
+        message: ctxInfo.quotedMessage,
+      };
+    }
+
+    const text =
+      content.conversation ||
+      content.extendedTextMessage?.text ||
+      content.imageMessage?.caption ||
+      content.videoMessage?.caption ||
+      content.documentMessage?.caption ||
+      '';
+
+    // ---- parse command ----
     const prefixList = Array.isArray(config.prefix) ? config.prefix : [config.prefix];
-    const usedPrefix = prefixList.find((p) => text.startsWith(p));
-    if (!usedPrefix) return;
+    const usedPrefix = text ? prefixList.find((p) => text.startsWith(p)) : null;
 
-    const body = text.slice(usedPrefix.length).trim();
-    const args = body.split(/\s+/);
-    const command = (args.shift() || '').toLowerCase();
-    const q = args.join(' ').trim();
+    let body = '';
+    let args = [];
+    let command = '';
+    let q = '';
+    let plugin = null;
+    if (usedPrefix) {
+      body = text.slice(usedPrefix.length).trim();
+      args = body.split(/\s+/);
+      command = (args.shift() || '').toLowerCase();
+      q = args.join(' ').trim();
+      plugin = command ? plugins.get(command) : null;
+    }
 
-    if (!command) return;
+    // ---- log di terminal ----
+    await logMessage({
+      sock, jid, isGroup, sender, pushName, msgType, text,
+      command: command || null, found: !!plugin, owner, fromMe,
+    });
 
-    const plugin = plugins.get(command);
-    if (!plugin) return;
+    if (!usedPrefix || !command || !plugin) return;
 
     if (await isBanned(sender)) {
       const user = await getUser(sender);
@@ -51,7 +102,13 @@ export async function handler(sock, m) {
       return;
     }
 
-    if (plugin.owner && !isOwner(sender)) {
+    if (plugin.owner && !owner) {
+      if (isLidUser(sender)) {
+        console.log(chalk.yellow(
+          `[owner] Pengirim terbaca sebagai ${sender} (LID) dan belum cocok dengan config.owner.\n` +
+          `        Kalau itu kamu: ketik .cekid lalu salin angkanya ke config.ownerLid.`
+        ));
+      }
       await sock.sendMessage(jid, { text: 'Fitur ini khusus owner ya.' }, { quoted: m });
       return;
     }
@@ -67,7 +124,7 @@ export async function handler(sock, m) {
     }
 
     const user = await ensureLimit(sender);
-    if (plugin.premium && !isPremium(user) && !isOwner(sender)) {
+    if (plugin.premium && !isPremium(user) && !owner) {
       await sock.sendMessage(jid, {
         text: `Fitur *${command}* khusus premium.\nKetik *.premium* buat info langganan.`,
       }, { quoted: m });
@@ -80,12 +137,12 @@ export async function handler(sock, m) {
       cdSec = Math.min(cdSec, 2);
     }
     const remain = checkCooldown(cdKey);
-    if (remain > 0 && !isOwner(sender)) {
+    if (remain > 0 && !owner) {
       await sock.sendMessage(jid, { text: `Tunggu ${remain} detik lagi ya~` }, { quoted: m });
       return;
     }
 
-    if (plugin.limit && !isOwner(sender) && !isPremium(user)) {
+    if (plugin.limit && !owner && !isPremium(user)) {
       const { ok, remaining } = await useLimit(sender, 1);
       if (!ok) {
         await sock.sendMessage(jid, {
@@ -106,8 +163,10 @@ export async function handler(sock, m) {
       m,
       jid,
       sender,
+      rawSender,
+      altSender,
       isGroup,
-      isOwner: isOwner(sender),
+      isOwner: owner,
       isPremium: isPremium(user),
       user,
       command,
