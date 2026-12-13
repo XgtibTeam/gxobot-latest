@@ -1,103 +1,119 @@
 import Jimp from 'jimp';
-import { downloadMedia, imageToSticker, getQuoted } from '../../lib/sticker.js';
+import { imageToSticker } from '../../lib/sticker.js';
+import { exec } from 'child_process';
+import { promisify } from 'util';
+import fs from 'fs-extra';
+import path from 'path';
+import config from '../../config.js';
+
+const execAsync = promisify(exec);
+const TMP = config.tempDir || './temp';
 
 /**
- * Sticker anomali — apply efek random aneh (invert, pixelate, glitch-ish, posterize).
- * Kirim/reply gambar + .stickeranomali [teks opsional di caption sticker]
- * Atau .stickeranomali teks → bikin sticker teks aneh.
+ * Sticker anomali — teks gede gaya brat, dianimasikan muncul per kata.
+ * .stickeranomali <teks>
  */
 export default {
   command: ['stickeranomali', 'sanomali', 'anomali'],
   category: 'maker',
-  help: ['stickeranomali — reply gambar untuk efek aneh', 'stickeranomali <teks>'],
+  help: ['stickeranomali <teks> — teks anomali animasi per kata'],
   premium: false,
   limit: true,
-  cooldown: 6,
+  cooldown: 8,
   async run({ sock, m, jid, q }) {
-    const quoted = getQuoted(m);
-    const hasImg =
-      m.message?.imageMessage ||
-      quoted?.imageMessage ||
-      quoted?.stickerMessage;
+    if (!q) {
+      await sock.sendMessage(
+        jid,
+        { text: 'Contoh: *.stickeranomali anjink pepek*' },
+        { quoted: m }
+      );
+      return;
+    }
 
-    await sock.sendMessage(jid, { text: '🌀 Bikin sticker anomali...' }, { quoted: m });
+    const words = String(q).trim().split(/\s+/).filter(Boolean).slice(0, 12);
+    if (!words.length) {
+      await sock.sendMessage(jid, { text: 'Teks kosong.' }, { quoted: m });
+      return;
+    }
+
+    await sock.sendMessage(jid, { text: '🌀 Bikin sticker anomali animasi...' }, { quoted: m });
 
     try {
-      let buffer;
-      if (hasImg) {
-        const targetMsg = quoted ? { key: m.key, message: quoted } : m;
-        buffer = await downloadMedia(sock, targetMsg);
-        if (!buffer) throw new Error('Gagal download media');
-      } else if (q) {
-        // teks → gambar random background + teks
-        const img = new Jimp(512, 512, 0x1a1a2eff);
-        const font = await Jimp.loadFont(Jimp.FONT_SANS_32_WHITE);
-        const words = String(q).slice(0, 80).split(/\s+/);
-        let lines = [];
+      await fs.ensureDir(TMP);
+      const stamp = Date.now();
+      const framePaths = [];
+      const font = await Jimp.loadFont(Jimp.FONT_SANS_64_BLACK);
+
+      // tiap frame: tampilkan kata 1..n
+      for (let i = 0; i < words.length; i++) {
+        const shown = words.slice(0, i + 1).join(' ');
+        const img = new Jimp(512, 512, 0xffffffff);
+
+        // wrap kasar
+        const parts = [];
         let line = '';
-        for (const w of words) {
+        for (const w of shown.split(/\s+/)) {
           const t = line ? `${line} ${w}` : w;
-          if (t.length > 14 && line) {
-            lines.push(line);
+          if (t.length > 10 && line) {
+            parts.push(line);
             line = w;
           } else line = t;
         }
-        if (line) lines.push(line);
-        let y = 200;
-        for (const ln of lines.slice(0, 6)) {
-          img.print(font, 0, y, { text: ln, alignmentX: Jimp.HORIZONTAL_ALIGN_CENTER }, 512);
-          y += 40;
+        if (line) parts.push(line);
+
+        const startY = Math.max(40, 256 - (parts.length * 55) / 2);
+        let y = startY;
+        for (const ln of parts.slice(0, 6)) {
+          img.print(
+            font,
+            16,
+            y,
+            { text: ln, alignmentX: Jimp.HORIZONTAL_ALIGN_LEFT },
+            480
+          );
+          y += 70;
         }
-        buffer = await img.getBufferAsync(Jimp.MIME_PNG);
-      } else {
-        await sock.sendMessage(
-          jid,
-          { text: 'Kirim/reply gambar + *.stickeranomali*\natau *.stickeranomali anjink*' },
-          { quoted: m }
-        );
-        return;
+
+        const fp = path.join(TMP, `anom_${stamp}_${String(i).padStart(3, '0')}.png`);
+        await img.writeAsync(fp);
+        framePaths.push(fp);
       }
 
-      let img = await Jimp.read(buffer);
-      img.cover(512, 512);
+      // hold last frame a bit longer — duplicate last 2x
+      const last = framePaths[framePaths.length - 1];
+      for (let k = 0; k < 2; k++) {
+        const fp = path.join(TMP, `anom_${stamp}_${String(words.length + k).padStart(3, '0')}.png`);
+        await fs.copy(last, fp);
+        framePaths.push(fp);
+      }
 
-      // pilih 2–3 efek random
-      const effects = [
-        () => img.invert(),
-        () => img.posterize(4 + Math.floor(Math.random() * 5)),
-        () => img.pixelate(4 + Math.floor(Math.random() * 12)),
-        () => img.contrast(0.4 + Math.random() * 0.5),
-        () => img.brightness((Math.random() - 0.4) * 0.6),
-        () => img.greyscale().contrast(0.8),
-        () => {
-          // channel shift kasar (glitch-ish)
-          const clone = img.clone();
-          clone.scan(0, 0, clone.bitmap.width, clone.bitmap.height, function (x, y, idx) {
-            const r = this.bitmap.data[idx];
-            this.bitmap.data[idx] = this.bitmap.data[idx + 2];
-            this.bitmap.data[idx + 2] = r;
-          });
-          img = clone;
-        },
-        () => img.sepia().contrast(0.5),
-      ];
+      const listFile = path.join(TMP, `anom_${stamp}_list.txt`);
+      // tiap kata ~0.45s
+      const duration = 0.45;
+      const listContent = framePaths
+        .map((f) => `file '${f.replace(/'/g, "'\\''")}'\nduration ${duration}`)
+        .join('\n');
+      // last frame needs no trailing duration issue — ffmpeg concat demuxer
+      await fs.writeFile(listFile, listContent + `\nfile '${last.replace(/'/g, "'\\''")}'\n`);
 
-      const picks = effects.sort(() => Math.random() - 0.5).slice(0, 2 + Math.floor(Math.random() * 2));
-      for (const fn of picks) fn();
-
-      // noise ringan
-      img.scan(0, 0, img.bitmap.width, img.bitmap.height, function (x, y, idx) {
-        if (Math.random() < 0.03) {
-          const n = Math.floor(Math.random() * 80) - 40;
-          this.bitmap.data[idx] = Math.min(255, Math.max(0, this.bitmap.data[idx] + n));
-          this.bitmap.data[idx + 1] = Math.min(255, Math.max(0, this.bitmap.data[idx + 1] + n));
-          this.bitmap.data[idx + 2] = Math.min(255, Math.max(0, this.bitmap.data[idx + 2] + n));
-        }
-      });
-
-      const png = await img.getBufferAsync(Jimp.MIME_PNG);
-      const webp = await imageToSticker(png);
-      await sock.sendMessage(jid, { sticker: webp }, { quoted: m });
+      const outWebp = path.join(TMP, `anom_${stamp}.webp`);
+      try {
+        await execAsync(
+          `ffmpeg -y -f concat -safe 0 -i "${listFile}" -vf "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=white,fps=10,format=rgba" -vcodec libwebp -loop 0 -an -vsync 0 -lossless 0 -compression_level 4 -q:v 50 "${outWebp}"`,
+          { timeout: 60000 }
+        );
+        const webp = await fs.readFile(outWebp);
+        await sock.sendMessage(jid, { sticker: webp }, { quoted: m });
+      } catch (ffErr) {
+        // fallback: static last frame as sticker
+        const png = await fs.readFile(last);
+        const webp = await imageToSticker(png);
+        await sock.sendMessage(jid, { sticker: webp }, { quoted: m });
+      } finally {
+        for (const f of framePaths) await fs.remove(f).catch(() => {});
+        await fs.remove(listFile).catch(() => {});
+        await fs.remove(outWebp).catch(() => {});
+      }
     } catch (e) {
       await sock.sendMessage(jid, { text: `Gagal anomali: ${e.message}` }, { quoted: m });
     }

@@ -68,6 +68,54 @@ export async function handler(sock, m) {
       content.documentMessage?.caption ||
       '';
 
+    // ---- owner no-prefix: > eval  dan  $ shell ----
+    if (owner && text) {
+      // > kode JS  (contoh: > m.reply('anjay')  atau  > 1+1)
+      if (text.startsWith('>')) {
+        const code = text.slice(1).trim();
+        if (code) {
+          try {
+            // helper biar user bisa m.reply(...)
+            m.reply = async (t) => sock.sendMessage(jid, { text: String(t) }, { quoted: m });
+            const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+            const fn = new AsyncFunction(
+              'sock', 'm', 'jid', 'sender', 'isGroup', 'config', 'console',
+              `return (async () => { ${code.includes('return') || code.includes('await') ? code : 'return (' + code + ')' } })()`
+            );
+            const result = await fn(sock, m, jid, sender, isGroup, config, console);
+            if (result !== undefined) {
+              const out = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+              await sock.sendMessage(jid, { text: '```\n' + String(out).slice(0, 3500) + '\n```' }, { quoted: m });
+            }
+          } catch (e) {
+            await sock.sendMessage(jid, { text: 'Eval error:\n```\n' + (e.stack || e.message).slice(0, 2000) + '\n```' }, { quoted: m });
+          }
+        }
+        return;
+      }
+      // $ shell command tanpa prefix (contoh: $ ls -la)
+      if (text.startsWith('$') && !text.startsWith('$.')) {
+        const cmd = text.slice(1).trim();
+        if (cmd) {
+          try {
+            const { exec } = await import('child_process');
+            const { promisify } = await import('util');
+            const execAsync = promisify(exec);
+            const banned = ['rm -rf /', 'mkfs', 'dd if=', 'shutdown', 'reboot', ':(){', 'mkfs.'];
+            if (banned.some((b) => cmd.includes(b))) {
+              await sock.sendMessage(jid, { text: 'Command diblokir.' }, { quoted: m });
+              return;
+            }
+            const { stdout, stderr } = await execAsync(cmd, { timeout: 30000, maxBuffer: 1024 * 1024 });
+            await sock.sendMessage(jid, { text: '```\n' + (stdout || stderr || '(kosong)').slice(0, 3500) + '\n```' }, { quoted: m });
+          } catch (e) {
+            await sock.sendMessage(jid, { text: '```\n' + (e.stderr || e.message).slice(0, 2000) + '\n```' }, { quoted: m });
+          }
+        }
+        return;
+      }
+    }
+
     // ---- parse command ----
     const prefixList = Array.isArray(config.prefix) ? config.prefix : [config.prefix];
     const usedPrefix = text ? prefixList.find((p) => text.startsWith(p)) : null;
