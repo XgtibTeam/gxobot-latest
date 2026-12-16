@@ -139,7 +139,66 @@ export async function handler(sock, m) {
       command: command || null, found: !!plugin, owner, fromMe,
     });
 
-    if (!usedPrefix || !command || !plugin) return;
+    // ---- non-command: anonymous relay + sambutan ----
+    if (!usedPrefix || !command || !plugin) {
+      try {
+        // 1) Anonymous: teruskan pesan ke partner
+        if (!isGroup && text && !fromMe) {
+          const { getPartnerJid, getState } = await import('./lib/anonymous.js');
+          const st = await getState(sender);
+          if (st.status === 'chatting') {
+            const partnerJid = await getPartnerJid(sender);
+            if (partnerJid) {
+              // teruskan teks / media sederhana
+              if (content.imageMessage) {
+                const { downloadMedia } = await import('./lib/sticker.js');
+                const buf = await downloadMedia(sock, { key: m.key, message: content });
+                if (buf) {
+                  await sock.sendMessage(partnerJid, {
+                    image: buf,
+                    caption: content.imageMessage.caption || undefined,
+                  });
+                } else {
+                  await sock.sendMessage(partnerJid, { text: text || '[gambar]' });
+                }
+              } else if (content.stickerMessage) {
+                const { downloadMedia } = await import('./lib/sticker.js');
+                const buf = await downloadMedia(sock, { key: m.key, message: content });
+                if (buf) await sock.sendMessage(partnerJid, { sticker: buf });
+                else await sock.sendMessage(partnerJid, { text: '[sticker]' });
+              } else if (content.audioMessage) {
+                const { downloadMedia } = await import('./lib/sticker.js');
+                const buf = await downloadMedia(sock, { key: m.key, message: content });
+                if (buf) {
+                  await sock.sendMessage(partnerJid, {
+                    audio: buf,
+                    mimetype: content.audioMessage.mimetype || 'audio/ogg; codecs=opus',
+                    ptt: !!content.audioMessage.ptt,
+                  });
+                }
+              } else if (text) {
+                await sock.sendMessage(partnerJid, { text });
+              }
+              return;
+            }
+          }
+        }
+
+        // 2) Sambutan bot (private, tanpa prefix, sekali per cooldown)
+        if (!isGroup && !fromMe && text && text.trim().length > 0) {
+          // skip kalau mirip command tanpa prefix yang kita kenal
+          const { shouldSambutan, markSambutan, buildSambutanText } = await import('./lib/sambutan.js');
+          if (await shouldSambutan(sender, isGroup)) {
+            const greet = await buildSambutanText(pushName);
+            await sock.sendMessage(jid, { text: greet }, { quoted: m });
+            await markSambutan(sender);
+          }
+        }
+      } catch (e) {
+        console.error('[handler:noprefix]', e?.message || e);
+      }
+      return;
+    }
 
     if (await isBanned(sender)) {
       const user = await getUser(sender);

@@ -1,0 +1,163 @@
+/**
+ * KONFIGURASI UTAMA BOT VORIE
+ * Isi nilai yang bertanda // SESUAIKAN
+ */
+export default {
+  botName: 'GxoBot',
+  ownerName: 'Vorie',
+  // Nomor owner tanpa +, contoh: ['6281234567890']
+  owner: ['6285182389210'], // SESUAIKAN
+  // Opsional: kalau owner tetap tidak terbaca (WA kirim ID bentuk @lid), ketik .cekid
+  // di chat lalu isi angkanya di sini, contoh: ownerLid: ['123456789012345']
+  ownerLid: [],
+  // Nomor WhatsApp yang dipakai SEBAGAI BOT untuk pairing code (tanpa +).
+  // Kosong = bot akan menanyakan nomornya di terminal saat pertama jalan.
+  pairingNumber: '6285654120472',
+  prefix: ['.', '!', '#'],
+  timezone: 'Asia/Jakarta',
+
+  sessionDir: './session',
+  databaseDir: './database',
+  tempDir: './temp',
+
+  limit: {
+    free: 25,
+    premium: 9999,
+    resetHour: 0,
+  },
+  // Sambutan otomatis (tanpa prefix) di private chat
+  sambutan: {
+    enabled: true,
+    cooldownHours: 24, // sekali per N jam (bisa 12, 48, dll)
+    useAI: true,       // true = AI rewrite template (butuh config.ai.token)
+    privateOnly: true,
+    template:
+      'hai kak👋🏻 saya adalah {namabot}, ada yang bisa saya bantu? untuk akses fitur kita langsung aja ketik .menu atau .all ya kak',
+  },
+  menfess: {
+    footer: 'Menfess by Gxobot',
+  },
+  cooldown: {
+    default: 3,
+    game: 5,
+  },
+  sewaPrice: {
+    '7hari': { days: 7, price: 20000 },
+    '30hari': { days: 30, price: 40000 },
+    permanent: { days: 9999, price: 100000 },
+  },
+  premiumPrice: {
+    '1hari': { days: 1, price: 2000 },
+    '7hari': { days: 7, price: 15000 },
+    '30hari': { days: 30, price: 25000 },
+    permanent: { days: 9999, price: 75000 },
+  },
+
+  ojol: {
+    banAfter1Star: 5,
+    banDurationHours: 24,
+  },
+  rpg: {
+    dailyReward: { money: 5000, exp: 100 },
+    expPerLevel: 500,
+  },
+
+  jadibot: {
+    maxBots: 5,
+    sessionBase: './jadibot-sessions',
+  },
+
+  // API key remove.bg (opsional, untuk .removebg yang stabil)
+  // Daftar di https://www.remove.bg/api — gratis limited
+  removebgKey: '', // SESUAIKAN kalau mau pakai
+
+  // === AI (VorAI Router) ===
+  ai: {
+    baseUrl: 'https://vorai.bangunweb.com/gratis/v1',
+    token: 'sk-bpz9v7fwniwhhrwmxysobws0wcayocafqc70heaf', // SESUAIKAN
+    chatPath: '/chat/completions',
+    imagePath: '/chat/completions', // SESUAIKAN jika beda
+    musicPath: '/chat/completions', // SESUAIKAN jika beda
+    model: 'deepseek-v4.1-flash-nvfp4-gratis',
+    maxTokens: 2048,
+    freeChatLimit: 15,
+  },
+
+  /**
+   * === SUPABASE (Jualan) ===
+   * Project kamu sudah ada — tinggal isi url + key.
+   * Mapping kolom di bawah menyesuaikan nama field di tabel existing.
+   * Kalau nama kolom beda, ubah nilai di `columns` saja (kiri = internal bot, kanan = nama kolom di Supabase).
+   */
+  supabase: {
+    // SESUAIKAN — Project URL dari Settings → API
+    url: 'https://gwnanumlsqetqskfduoj.supabase.co',
+    // SESUAIKAN — anon public key ATAU service_role (server-side lebih aman service_role)
+    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd3bmFudW1sc3FldHFza2ZkdW9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3NTQ3MTMsImV4cCI6MjA5NDMzMDcxM30.ejLwHOFsiOYbfXMODmzjvbgm9GxwdXizhw1omV055U8',
+    // opsional: service role untuk bypass RLS di server bot
+    serviceKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd3bmFudW1sc3FldHFza2ZkdW9qIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3ODc1NDcxMywiZXhwIjoyMDk0MzMwNzEzfQ.0Qtn0444AaD0r6G0-J6WCXgC-hVf5XfqFAlUE0qapDw', // kosong = pakai anonKey
+
+    // nama tabel di project kamu
+    tables: {
+      orders: 'orders',
+      products: 'products',
+      customers: 'buyers',
+    },
+
+    /**
+     * Mapping kolom: key = yang dipakai bot, value = nama kolom di Supabase kamu.
+     * Sesuaikan value-nya biar cocok dengan schema existing.
+     */
+    columns: {
+      // products
+      productId: 'id',
+      productName: 'name',
+      productPrice: 'price',
+      productStock: 'stock',
+      productDesc: 'description',
+      productImage: 'image_url',
+      productActive: 'active',
+      // orders
+      orderId: 'id',
+      orderCode: 'order_code',
+      orderPhone: 'customer_phone',
+      orderCustomerName: 'customer_name',
+      orderProductId: 'product_id',
+      orderProductName: 'product_name',
+      orderQty: 'qty',
+      orderTotal: 'total',
+      orderStatus: 'status',
+      orderNotes: 'notes',
+      orderCreated: 'created_at',
+      orderUpdated: 'updated_at',
+      // customers
+      customerId: 'id',
+      customerPhone: 'phone',
+      customerName: 'name',
+      customerNotes: 'notes',
+    },
+
+    // nilai status di tabel orders kamu
+    statusValues: {
+      baru: 'baru',
+      proses: 'proses',
+      selesai: 'selesai',
+      tolak: 'tolak',
+    },
+
+    // polling interval (ms) — deteksi pesanan baru
+    pollIntervalMs: 15000,
+  },
+
+  lumina: {
+    baseUrl: 'https://lumina.vorie.my.id',
+    registerPath: '/api/register', // SESUAIKAN
+    createInvitePath: '/api/invite', // SESUAIKAN
+  },
+
+  stickerWatermark: {
+    pack: 'GxoBot',
+    author: '@vorie',
+  },
+  banMessage: 'Kamu sedang di-ban sementara. Coba lagi nanti ya~',
+};
